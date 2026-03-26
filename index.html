@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Beeline QA Dashboard - Final Fixes</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        :root { --bg-color: #f5f5f7; --card-bg: #ffffff; --text-color: #1a1a1a; --border-color: #e0e0e0; --beeline-yellow: #ffd200; --beeline-orange: #ff8c00; --beeline-black: #1a1a1a; }
+        [data-theme="dark"] { --bg-color: #121212; --card-bg: #1e1e1e; --text-color: #ffffff; --border-color: #333333; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 0; padding: 0; background-color: var(--bg-color); color: var(--text-color); transition: all 0.3s; }
+        .container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 1px solid var(--border-color); }
+        h1 { margin: 0; font-size: 24px; display: flex; align-items: center; gap: 12px; }
+        .logo-icon { width: 24px; height: 24px; background: var(--beeline-yellow); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: black; font-size: 16px; }
+        .controls { background: var(--card-bg); padding: 16px; border-radius: 12px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .btn { background-color: var(--beeline-yellow); color: var(--beeline-black); border: none; padding: 10px 20px; border-radius: 8px; font-weight: 600; cursor: pointer; font-family: inherit; transition: 0.2s; }
+        .btn:hover { opacity: 0.9; transform: translateY(-1px); }
+        .btn:active { transform: translateY(0); }
+        .btn-secondary { background: var(--beeline-black); color: white; }
+        input[type="file"] { display: none; }
+        .file-label { cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+        select { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-color); font-family: inherit; font-size: 14px; outline: none; cursor: pointer; min-width: 140px; }
+        select:focus { border-color: var(--beeline-orange); box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.2); }
+        .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 24px; }
+        .card { background: var(--card-bg); padding: 24px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); display: flex; flex-direction: column; }
+        .col-12 { grid-column: span 12; }
+        .col-6 { grid-column: span 6; }
+        .col-4 { grid-column: span 4; }
+        @media (max-width: 1024px) { .col-6, .col-4 { grid-column: span 12; } }
+        .card h2 { margin-top: 0; font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+        .card p { margin: 0 0 20px 0; color: var(--beeline-text-secondary); font-size: 13px; opacity: 0.8; }
+        .stats-row { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+        .stat-badge { background: var(--bg-color); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-size: 12px; font-weight: 500; display: flex; flex-direction: column; min-width: 120px; }
+        .stat-badge strong { font-size: 16px; color: var(--beeline-orange); margin-top: 4px; }
+        .chart-container { position: relative; height: 320px; width: 100%; }
+        .loader { text-align: center; padding: 60px 20px; color: #666; background: var(--card-bg); border-radius: 12px; margin-top: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .loader h3 { margin-bottom: 10px; color: var(--beeline-black); }
+        .loader p { margin: 5px 0; font-size: 13px; }
+        .loader .icon { font-size: 40px; margin-bottom: 15px; display: block; }
+    </style>
+</head>
+<body>
+<div id="app" class="container">
+    <header>
+        <h1><div class="logo-icon">B</div> Аналитика QA Final</h1>
+        <button class="btn btn-secondary" @click="toggleTheme">{{ isDark ? '☀️ Светлая' : '🌙 Темная' }}</button>
+    </header>
+    <div class="controls">
+        <label class="file-label btn">📂 Загрузить Excel <input type="file" @change="handleFileUpload" accept=".xlsx, .xls" ref="fileInput"></label>
+        <div v-if="parsedData.length > 0" style="border-left: 1px solid var(--border-color); padding-left: 15px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+            <span style="font-weight: 600; font-size: 14px;">Период:</span>
+            <select v-model="aggregationType" @change="handlePeriodChange" style="min-width: 140px;">
+                <option value="month">По месяцам</option>
+                <option value="week">По неделям</option>
+                <option value="year">По годам</option>
+            </select>
+            <select v-if="aggregationType === 'month'" v-model="selectedMonth" @change="updateCharts" style="min-width: 140px;">
+                <option value="">Все месяцы</option>
+                <option v-for="m in availableMonths" :key="m" :value="m">{{ m }}</option>
+            </select>
+            <span style="font-size: 12px; margin-left: auto; color: var(--beeline-text-secondary);">Данных: {{ filteredRecords.length }}</span>
+        </div>
+    </div>
+    <div v-if="!parsedData.length" class="loader">
+        <span class="icon">📊</span>
+        <h3>Файл не загружен</h3>
+        <p>Нажмите кнопку "Загрузить Excel" слева.</p>
+        <p style="color: #888; font-size: 12px;">Ожидаемые колонки: <code>дата</code>, <code>tags</code>, <code>Критические ошибки</code>, <code>Орфография</code>, <code>Причина для разработчика</code>, <code>Статус по отношению к клиенту</code></p>
+    </div>
+    <div v-else class="grid">
+        <!-- БЛОК 1: Объем проверок -->
+        <div class="card col-12">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+                <div><h2>Объем проверок</h2><p>Динамика кол-ва ID</p></div>
+            </div>
+            <div class="stats-row">
+                <div class="stat-badge"><strong>{{ totalStats.all }}</strong></div>
+                <div class="stat-badge"><strong>{{ totalStats.apiMaxPct }}%</strong><span style="font-size: 10px; color: var(--beeline-text-secondary);">api+max</span></div>
+                <div class="stat-badge"><strong>{{ totalStats.apiTelPct }}%</strong><span style="font-size: 10px; color: var(--beeline-text-secondary);">api+telegram</span></div>
+            </div>
+            <div class="chart-container"><canvas id="chartVolume"></canvas></div>
+        </div>
+        <!-- БЛОК 2: Динамика по КО -->
+        <div class="card col-6">
+            <h2>Динамика по КО</h2>
+            <p>% ошибок от общего количества ID</p>
+            <div class="chart-container"><canvas id="chartDynamics"></canvas></div>
+        </div>
+        <!-- БЛОК 3: Структура ошибок -->
+        <div class="card col-6">
+            <h2>Структура Ошибок</h2>
+            <p>Распределение за выбранный период</p>
+            <div class="chart-container"><canvas id="chartCategories"></canvas></div>
+        </div>
+        <!-- БЛОК 4: Причина и Статус (ИСПРАВЛЕНО: Горизонтальные подписи) -->
+        <div class="card col-12">
+            <h2>Причина и Статус (Топ-10, без "Корректно")</h2>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; width: 100%;">
+                <!-- График Причины -->
+                <div style="display: flex; flex-direction: column;">
+                    <h3 style="font-size: 16px; margin: 0 0 10px 0;">Причина для разработчика</h3>
+                    <div class="chart-container" style="height: 300px;"><canvas id="chartReason"></canvas></div>
+                </div>
+                <!-- График Статуса -->
+                <div style="display: flex; flex-direction: column;">
+                    <h3 style="font-size: 16px; margin: 0 0 10px 0;">Статус по отношению к клиенту</h3>
+                    <div class="chart-container" style="height: 300px;"><canvas id="chartStatus"></canvas></div>
+                </div>
+            </div>
+        </div>
+        <!-- БЛОК 5: Орфография (Адаптивная ось Y) -->
+        <div class="card col-12">
+            <h2>Орфография (Статус: "Нет")</h2>
+            <p>% записей с отметкой "Нет" в столбце Орфография</p>
+            <div class="chart-container"><canvas id="chartSpelling"></canvas></div>
+        </div>
+    </div>
+</div>
+<script>
+    const { createApp, ref, computed, watch, nextTick, onMounted } = Vue;
+    createApp({
+        setup() {
+            const parsedData = ref([]);
+            const aggregationType = ref('month');
+            const selectedMonth = ref('');
+            const isDark = ref(false);
+            let chartInstances = {};
+            
+            const availableMonths = computed(() => {
+                if (aggregationType.value !== 'month') return [];
+                const months = new Set();
+                parsedData.value.forEach(row => {
+                    if (row.date) {
+                        const mStr = `${row.date.getFullYear()}-${String(row.date.getMonth() + 1).padStart(2, '0')}`;
+                        months.add(mStr);
+                    }
+                });
+                return Array.from(months).sort();
+            });
+            
+            const filteredRecords = computed(() => {
+                return parsedData.value.filter(row => {
+                    if (!row.date) return false;
+                    if (aggregationType.value === 'month' && selectedMonth.value) {
+                        const rowMonthStr = `${row.date.getFullYear()}-${String(row.date.getMonth() + 1).padStart(2, '0')}`;
+                        if (rowMonthStr !== selectedMonth.value) return false;
+                    }
+                    return true;
+                });
+            });
+            
+            const parseDate = (val) => {
+                if (!val) return null;
+                let dateObj;
+                if (typeof val === 'number') {
+                    dateObj = new Date(Math.round((val - 25569) * 86400 * 1000));
+                } else if (typeof val === 'string') {
+                    dateObj = new Date(val);
+                } else if (typeof val === 'object' && val.w) {
+                    dateObj = new Date(val.w);
+                } else {
+                    dateObj = new Date(val);
+                }
+                return isNaN(dateObj.getTime()) ? null : dateObj;
+            };
+            
+            const getPeriodKey = (date, type) => {
+                if (!date) return '';
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, '0');
+                if (type === 'month') return `${y}-${m}`;
+                if (type === 'year') return `${y}`;
+                if (type === 'week') {
+                    const target = new Date(date.valueOf());
+                    const dayNr = (date.getDay() + 6) % 7;
+                    target.setDate(target.getDate() - dayNr + 3);
+                    const firstThursday = target.valueOf();
+                    target.setMonth(0, 1);
+                    if (target.getDay() !== 4) {
+                        target.setMonth(0, 1 + ((4 - target.getDay()) + 7) % 7);
+                    }
+                    const weekNum = 1 + Math.ceil((firstThursday - target.valueOf()) / 604800000);
+                    return `${y}-W${String(weekNum).padStart(2, '0')}`;
+                }
+                return '';
+            };
+            
+            onMounted(() => toggleTheme());
+            const toggleTheme = () => {
+                isDark.value = !isDark.value;
+                document.body.setAttribute('data-theme', isDark.value ? 'dark' : 'light');
+            };
+            const handlePeriodChange = () => {
+                selectedMonth.value = '';
+                updateCharts();
+            };
+            const handleFileUpload = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet);
+                    processData(jsonData);
+                };
+                reader.readAsArrayBuffer(file);
+            };
+            
+            const processData = (jsonData) => {
+                if (!jsonData || jsonData.length === 0) { alert("Файл пустой"); return; }
+                const headers = Object.keys(jsonData[0]).map(k => k.trim().toLowerCase());
+                const idxDate = headers.indexOf('дата');
+                if (idxDate === -1) { alert("Ошибка: В файле должен быть столбец 'дата'"); return; }
+                
+                parsedData.value = jsonData.map(row => {
+                    const clean = {};
+                    Object.keys(row).forEach(k => {
+                        const key = k.trim().toLowerCase();
+                        const val = row[k];
+                        clean[key] = (typeof val === 'object' && val !== null && val.w) ? val.w : val;
+                    });
+                    const dateVal = clean['дата'] || clean['date'];
+                    const dateObj = parseDate(dateVal);
+                    return {
+                        date: dateObj,
+                        id: clean.id || '',
+                        tags: clean.tags || '',
+                        errors: clean['критические ошибки'] || '',
+                        spelling: clean['орфография'] || clean['орфография'] || '',
+                        reason: clean['причина для разработчика'] || clean['reason'] || '',
+                        status: clean['статус по отношению к клиенту'] || clean['status'] || ''
+                    };
+                });
+                updateCharts();
+            };
+            
+            const mainGroupedData = computed(() => {
+                const data = filteredRecords.value;
+                const type = aggregationType.value;
+                const grouped = {};
+                data.forEach(row => {
+                    if (!row.date) return;
+                    const key = getPeriodKey(row.date, type);
+                    if (!key) return;
+                    if (!grouped[key]) {
+                        grouped[key] = {
+                            total: 0,
+                            apiMax: 0,
+                            apiTel: 0,
+                            errClient: 0,
+                            errBusiness: 0,
+                            spellingNo: 0,
+                            reasons: {},
+                            statuses: {}
+                        };
+                    }
+                    grouped[key].total++;
+                    let tags = String(row.tags).toLowerCase().replace(/[\[\]"]+/g, ' ');
+                    if (tags.includes('api') && tags.includes('max')) grouped[key].apiMax++;
+                    if (tags.includes('api') && tags.includes('telegram')) grouped[key].apiTel++;
+                    let errors = String(row.errors).toLowerCase().replace(/[\[\]"]+/g, ' ');
+                    if (errors.includes('критическая ошибка с влиянием на клиента')) grouped[key].errClient++;
+                    if (errors.includes('критическая ошибка с влиянием на бизнес')) grouped[key].errBusiness++;
+                    if (String(row.spelling).toLowerCase().includes('нет')) {
+                        grouped[key].spellingNo++;
+                    }
+                    const reasonVal = String(row.reason).trim();
+                    if (reasonVal) {
+                        grouped[key].reasons[reasonVal] = (grouped[key].reasons[reasonVal] || 0) + 1;
+                    }
+                    const statusVal = String(row.status).trim();
+                    if (statusVal) {
+                        grouped[key].statuses[statusVal] = (grouped[key].statuses[statusVal] || 0) + 1;
+                    }
+                });
+                return grouped;
+            });
+            
+            const totalStats = computed(() => {
+                let all = 0, apiMax = 0, apiTel = 0;
+                Object.values(mainGroupedData.value).forEach(d => {
+                    all += d.total;
+                    apiMax += d.apiMax;
+                    apiTel += d.apiTel;
+                });
+                const apiMaxPct = all ? ((apiMax / all) * 100).toFixed(1) : 0;
+                const apiTelPct = all ? ((apiTel / all) * 100).toFixed(1) : 0;
+                return { all, apiMax, apiTel, apiMaxPct, apiTelPct };
+            });
+            
+            const spellingData = computed(() => {
+                const labels = Object.keys(mainGroupedData.value).sort();
+                const dataTotal = labels.map(k => mainGroupedData.value[k].total);
+                const dataNo = labels.map(k => mainGroupedData.value[k].spellingNo);
+                const pctNo = labels.map((k, i) => {
+                    const t = dataTotal[i];
+                    const n = dataNo[i];
+                    return t > 0 ? ((n / t) * 100).toFixed(1) : 0;
+                });
+                return { labels, pctNo, dataTotal, dataNo };
+            });
+
+            const reasonData = computed(() => {
+                const type = aggregationType.value;
+                const allReasons = {};
+                let totalIdCount = 0;
+
+                Object.entries(mainGroupedData.value).forEach(([period, data]) => {
+                    totalIdCount += data.total;
+                    Object.entries(data.reasons).forEach(([reason, count]) => {
+                        if (reason.toLowerCase().includes('корректно')) return;
+                        
+                        if (!allReasons[reason]) allReasons[reason] = 0;
+                        allReasons[reason] += count;
+                    });
+                });
+
+                const sortedReasons = Object.entries(allReasons).sort((a, b) => b[1] - a[1]).map(e => e[0]);
+                const displayReasons = sortedReasons.slice(0, 10);
+                
+                return { 
+                    labels: displayReasons, 
+                    datasetData: displayReasons.map(r => allReasons[r] || 0),
+                    totalCount: totalIdCount
+                };
+            });
+
+            const statusData = computed(() => {
+                const type = aggregationType.value;
+                const allStatuses = {};
+                let totalIdCount = 0;
+
+                Object.entries(mainGroupedData.value).forEach(([period, data]) => {
+                    totalIdCount += data.total;
+                    Object.entries(data.statuses).forEach(([status, count]) => {
+                        if (status.toLowerCase().includes('корректно')) return;
+                        
+                        if (!allStatuses[status]) allStatuses[status] = 0;
+                        allStatuses[status] += count;
+                    });
+                });
+
+                const sortedStatuses = Object.entries(allStatuses).sort((a, b) => b[1] - a[1]).map(e => e[0]);
+                const displayStatuses = sortedStatuses.slice(0, 10);
+
+                return { 
+                    labels: displayStatuses, 
+                    datasetData: displayStatuses.map(s => allStatuses[s] || 0),
+                    totalCount: totalIdCount
+                };
+            });
+
+            let colorIndex = 0;
+            function getRandomColor() {
+                const colors = ['#FFD200', '#FF8C00', '#007BFF', '#28a745', '#17a2b8', '#dc3545', '#6f42c1', '#fd7e14', '#20c997', '#e83e8c'];
+                const c = colors[colorIndex % colors.length];
+                colorIndex++;
+                return c;
+            }
+            
+            const updateCharts = () => {
+                nextTick(() => {
+                    drawCharts();
+                });
+            };
+            
+            const getCtx = (id) => {
+                const el = document.getElementById(id);
+                return el ? el.getContext('2d') : null;
+            };
+            
+            const drawCharts = () => {
+                const commonLabels = Object.keys(mainGroupedData.value).sort();
+                const themeColor = isDark.value ? '#fff' : '#333';
+                const gridColor = isDark.value ? '#444' : '#eee';
+                
+                // 1. Volume Chart
+                const ctxVol = getCtx('chartVolume');
+                if (ctxVol && commonLabels.length > 0) {
+                    if (chartInstances.vol) chartInstances.vol.destroy();
+                    chartInstances.vol = new Chart(ctxVol, {
+                        type: 'bar',
+                        data: {
+                            labels: commonLabels,
+                            datasets: [
+                                { label: 'Всего ID', data: commonLabels.map(k => mainGroupedData.value[k].total), backgroundColor: '#ffd200', borderRadius: 6 },
+                                { label: 'api + max', data: commonLabels.map(k => mainGroupedData.value[k].apiMax), backgroundColor: '#ff8c00', borderRadius: 6 },
+                                { label: 'api + telegram', data: commonLabels.map(k => mainGroupedData.value[k].apiTel), backgroundColor: '#007bff', borderRadius: 6 }
+                            ]
+                        },
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            scales: {
+                                x: { grid: { display: false }, ticks: { color: themeColor } },
+                                y: { grid: { color: gridColor }, ticks: { color: themeColor } }
+                            },
+                            plugins: { legend: { labels: { color: themeColor } } }
+                        }
+                    });
+                }
+                
+                // 2. Dynamics Chart
+                const ctxDyn = getCtx('chartDynamics');
+                if (ctxDyn && commonLabels.length > 0) {
+                    if (chartInstances.dyn) chartInstances.dyn.destroy();
+                    const pctClient = commonLabels.map(k => {
+                        const totalId = mainGroupedData.value[k].total;
+                        const errors = mainGroupedData.value[k].errClient;
+                        return totalId === 0 ? 0 : (errors / totalId) * 100;
+                    });
+                    const pctBusiness = commonLabels.map(k => {
+                        const totalId = mainGroupedData.value[k].total;
+                        const errors = mainGroupedData.value[k].errBusiness;
+                        return totalId === 0 ? 0 : (errors / totalId) * 100;
+                    });
+                    const maxPct = Math.max(Math.max(...pctClient), Math.max(...pctBusiness), 0);
+                    const suggestedMax = (maxPct * 1.2) > 100 ? 100 : (maxPct * 1.2);
+                    chartInstances.dyn = new Chart(ctxDyn, {
+                        type: 'line',
+                        data: {
+                            labels: commonLabels,
+                            datasets: [
+                                { label: '% Клиент', data: pctClient, borderColor: '#ff8c00', backgroundColor: 'rgba(255, 140, 0, 0.1)', fill: true, tension: 0.3, pointStyle: 'circle' },
+                                { label: '% Бизнес', data: pctBusiness, borderColor: '#ffd200', backgroundColor: 'rgba(255, 210, 0, 0.1)', fill: true, tension: 0.3, pointStyle: 'circle' }
+                            ]
+                        },
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            scales: {
+                                x: { grid: { display: false }, ticks: { color: themeColor } },
+                                y: { grid: { color: gridColor }, ticks: { color: themeColor, callback: function(value) { return value + '%'; } }, beginAtZero: true, suggestedMax: suggestedMax }
+                            },
+                            plugins: { legend: { labels: { color: themeColor } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.raw.toFixed(2)}%` } } }
+                        }
+                    });
+                }
+                
+                // 3. Categories Chart
+                const ctxCat = getCtx('chartCategories');
+                if (ctxCat) {
+                    if (chartInstances.cat) chartInstances.cat.destroy();
+                    let sumClient = 0, sumBusiness = 0;
+                    Object.values(mainGroupedData.value).forEach(d => {
+                        sumClient += d.errClient;
+                        sumBusiness += d.errBusiness;
+                    });
+                    chartInstances.cat = new Chart(ctxCat, {
+                        type: 'doughnut',
+                        data: {
+                            labels: ['Клиент', 'Бизнес', 'Другое'],
+                            datasets: [{
+                                data: [sumClient, sumBusiness, Math.max(0, sumClient + sumBusiness - sumClient - sumBusiness)],
+                                backgroundColor: ['#ff8c00', '#ffd200', '#ccc']
+                            }]
+                        },
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            plugins: { legend: { position: 'bottom', labels: { color: themeColor } } }
+                        }
+                    });
+                }
+                
+                // 4. Reason Chart (ИСПРАВЛЕНО: Горизонтальные подписи, без вращения)
+                const ctxReason = getCtx('chartReason');
+                if (ctxReason) {
+                    if (chartInstances.reason) chartInstances.reason.destroy();
+                    
+                    const totalIdCount = reasonData.value.totalCount || 1;
+                    const datasetData = reasonData.value.datasetData;
+                    
+                    chartInstances.reason = new Chart(ctxReason, {
+                        type: 'bar',
+                        data: {
+                            labels: reasonData.value.labels,
+                            datasets: [{
+                                label: 'Количество',
+                                data: datasetData,
+                                backgroundColor: '#FFD200',
+                                borderColor: '#FF8C00',
+                                borderWidth: 1
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            scales: {
+                                x: { 
+                                    grid: { color: gridColor }, 
+                                    ticks: { 
+                                        color: themeColor, 
+                                        maxTicksLimit: 10,
+                                        rotation: 0,
+                                        autoSkip: false,
+                                        maxRotation: 0,
+                                        minRotation: 0,
+                                        font: { size: 9 }
+                                    } 
+                                },
+                                y: { grid: { color: gridColor }, ticks: { color: themeColor }, beginAtZero: true }
+                            },
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (ctx) => {
+                                            const count = ctx.raw;
+                                            const pct = ((count / totalIdCount) * 100).toFixed(1);
+                                            return `ID: ${count} (${pct}%)`;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+                
+                // 5. Status Chart (ИСПРАВЛЕНО: Горизонтальные подписи, без вращения)
+                const ctxStatus = getCtx('chartStatus');
+                if (ctxStatus) {
+                    if (chartInstances.status) chartInstances.status.destroy();
+                    
+                    const totalIdCount = statusData.value.totalCount || 1;
+                    const datasetData = statusData.value.datasetData;
+                    
+                    chartInstances.status = new Chart(ctxStatus, {
+                        type: 'bar',
+                        data: {
+                            labels: statusData.value.labels,
+                            datasets: [{
+                                label: 'Количество',
+                                data: datasetData,
+                                backgroundColor: '#007BFF',
+                                borderColor: '#0056b3',
+                                borderWidth: 1
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            scales: {
+                                x: { 
+                                    grid: { color: gridColor }, 
+                                    ticks: { 
+                                        color: themeColor, 
+                                        maxTicksLimit: 10,
+                                        rotation: 0,
+                                        autoSkip: false,
+                                        maxRotation: 0,
+                                        minRotation: 0,
+                                        font: { size: 9 }
+                                    } 
+                                },
+                                y: { grid: { color: gridColor }, ticks: { color: themeColor }, beginAtZero: true }
+                            },
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (ctx) => {
+                                            const count = ctx.raw;
+                                            const pct = ((count / totalIdCount) * 100).toFixed(1);
+                                            return `ID: ${count} (${pct}%)`;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+                
+                // 6. Spelling Chart
+                const ctxSpelling = getCtx('chartSpelling');
+                if (ctxSpelling && commonLabels.length > 0) {
+                    if (chartInstances.spelling) chartInstances.spelling.destroy();
+                    const pctNo = spellingData.value.pctNo;
+                    const maxPctSpelling = Math.max(...pctNo, 0);
+                    
+                    let suggestedMaxSpelling = 100;
+                    if (maxPctSpelling > 0) {
+                        const rawScale = maxPctSpelling * 1.2;
+                        suggestedMaxSpelling = (rawScale > 100) ? 100 : rawScale;
+                    } else if (pctNo.some(v => v > 0)) {
+                        suggestedMaxSpelling = 100;
+                    } else {
+                        suggestedMaxSpelling = 10;
+                    }
+                    
+                    chartInstances.spelling = new Chart(ctxSpelling, {
+                        type: 'line',
+                        data: {
+                            labels: commonLabels,
+                            datasets: [{
+                                label: '% "Нет" (Орфография)',
+                                data: pctNo,
+                                borderColor: '#999',
+                                backgroundColor: 'rgba(153, 153, 153, 0.1)',
+                                fill: true,
+                                tension: 0.3,
+                                pointRadius: 3
+                            }]
+                        },
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            scales: {
+                                x: { grid: { display: false }, ticks: { color: themeColor } },
+                                y: { grid: { color: gridColor }, ticks: { color: themeColor }, beginAtZero: true, suggestedMax: suggestedMaxSpelling, ticks: { callback: function(value) { return value + '%'; } } }
+                            },
+                            plugins: { legend: { labels: { color: themeColor } } }
+                        }
+                    });
+                }
+            };
+            
+            watch(aggregationType, () => {
+                selectedMonth.value = '';
+                updateCharts();
+            });
+            watch(selectedMonth, () => updateCharts());
+            watch(isDark, () => updateCharts());
+            
+            return {
+                parsedData,
+                aggregationType,
+                selectedMonth,
+                availableMonths,
+                filteredRecords,
+                isDark,
+                totalStats,
+                handleFileUpload,
+                handlePeriodChange,
+                toggleTheme,
+                updateCharts,
+                reasonData,
+                statusData
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
